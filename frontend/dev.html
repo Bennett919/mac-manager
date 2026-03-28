@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MAC 地址管理系统</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/dayjs/dayjs.min.js"></script>
+    <script src="https://unpkg.com/axios/dist/axios.min.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/antd@5/dist/reset.css">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f0f2f5; }
+        .app-header { background: #001529; padding: 0 24px; height: 64px; display: flex; align-items: center; justify-content: space-between; }
+        .app-header h1 { color: white; font-size: 20px; }
+        .app-layout { display: flex; min-height: calc(100vh - 64px); }
+        .app-sider { width: 200px; background: white; padding: 16px 0; }
+        .app-content { flex: 1; padding: 24px; }
+        .menu-item { padding: 12px 24px; cursor: pointer; transition: all 0.3s; }
+        .menu-item:hover { background: #e6f7ff; }
+        .menu-item.active { background: #e6f7ff; border-right: 3px solid #1890ff; }
+        .card { background: white; border-radius: 8px; padding: 24px; margin-bottom: 24px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .card-title { font-size: 16px; font-weight: 600; margin-bottom: 16px; }
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px; }
+        .stat-card { background: white; border-radius: 8px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .stat-value { font-size: 32px; font-weight: 700; color: #1890ff; }
+        .stat-label { font-size: 14px; color: #8c8c8c; margin-top: 4px; }
+        .btn { padding: 8px 16px; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; transition: all 0.3s; }
+        .btn-primary { background: #1890ff; color: white; }
+        .btn-primary:hover { background: #40a9ff; }
+        .btn-danger { background: #ff4d4f; color: white; }
+        .btn-danger:hover { background: #ff7875; }
+        .btn:disabled { background: #d9d9d9; cursor: not-allowed; }
+        .input { width: 100%; padding: 8px 12px; border: 1px solid #d9d9d9; border-radius: 6px; font-size: 14px; margin-bottom: 16px; }
+        .input:focus { outline: none; border-color: #40a9ff; box-shadow: 0 0 0 2px rgba(24,144,255,0.2); }
+        .table { width: 100%; border-collapse: collapse; }
+        .table th, .table td { padding: 12px 16px; text-align: left; border-bottom: 1px solid #f0f0f0; }
+        .table th { background: #fafafa; font-weight: 600; }
+        .tag { display: inline-block; padding: 2px 12px; border-radius: 4px; font-size: 12px; }
+        .tag-default { background: #f5f5f5; color: #666; }
+        .tag-processing { background: #e6f7ff; color: #1890ff; }
+        .tag-success { background: #f6ffed; color: #52c41a; }
+        .tag-warning { background: #fffbe6; color: #faad14; }
+        .modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 1000; }
+        .modal { background: white; border-radius: 8px; padding: 24px; width: 500px; max-width: 90%; }
+        .modal-title { font-size: 16px; font-weight: 600; margin-bottom: 16px; }
+        .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
+        .alert-message { padding: 12px; border-radius: 6px; margin-bottom: 16px; }
+        .alert-success { background: #f6ffed; border: 1px solid #b7eb8f; color: #52c41a; }
+        .alert-error { background: #fff2f0; border: 1px solid #ffccc7; color: #ff4d4f; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+    <script>
+        const API_BASE = '/api/v1';
+        const API_KEY = 'mac_dev_key_2026';
+
+        const api = axios.create({
+            baseURL: API_BASE,
+            headers: { 'X-API-Key': API_KEY, 'Content-Type': 'application/json' }
+        });
+
+        function App() {
+            const [page, setPage] = React.useState('dashboard');
+            const [stats, setStats] = React.useState({ totalRanges: 1, totalMACs: 16, activatedMACs: 1, pendingAlerts: 0 });
+            const [ranges, setRanges] = React.useState([]);
+            const [alerts, setAlerts] = React.useState([]);
+            const [modal, setModal] = React.useState({ visible: false, type: '', data: null });
+            const [formData, setFormData] = React.useState({});
+            const [message, setMessage] = React.useState(null);
+
+            React.useEffect(() => { loadData(); }, []);
+
+            const loadData = async () => {
+                try {
+                    const range = await api.get('/ranges/1').catch(() => null);
+                    if (range) setRanges([range.data]);
+                    const alertsData = await api.get('/alerts').catch(() => ({ data: { alerts: [] } }));
+                    setAlerts(alertsData.data.alerts || []);
+                    setStats(s => ({ ...s, pendingAlerts: alertsData.data.alerts?.length || 0 }));
+                } catch (e) { console.error(e); }
+            };
+
+            const showMessage = (type, content) => {
+                setMessage({ type, content });
+                setTimeout(() => setMessage(null), 3000);
+            };
+
+            const handleImport = async (e) => {
+                e.preventDefault();
+                try {
+                    const result = await api.post('/ranges/import', {
+                        start_mac: formData.start_mac,
+                        end_mac: formData.end_mac,
+                        pms_key_configure_id: formData.pms_key_configure_id,
+                        pms_order_id: formData.pms_order_id
+                    });
+                    showMessage('success', `导入成功！号段 ID: ${result.data.range_id}`);
+                    loadData();
+                } catch (err) {
+                    showMessage('error', '导入失败：' + err.message);
+                }
+            };
+
+            const handleBind = async () => {
+                try {
+                    await api.post(`/ranges/${modal.data.id}/bind`, {
+                        pms_key_configure_id: formData.pms_key_configure_id,
+                        pms_order_id: formData.pms_order_id,
+                        allocated_by: formData.allocated_by,
+                        expiry_days: parseInt(formData.expiry_days) || 30
+                    });
+                    showMessage('success', '绑定成功');
+                    setModal({ visible: false, type: '', data: null });
+                    loadData();
+                } catch (err) {
+                    showMessage('error', '绑定失败：' + err.message);
+                }
+            };
+
+            const handleRecycle = async () => {
+                try {
+                    await api.post(`/ranges/${modal.data.id}/recycle`, {
+                        recycle_reason: formData.recycle_reason,
+                        operator: formData.operator
+                    });
+                    showMessage('success', '回收成功');
+                    setModal({ visible: false, type: '', data: null });
+                    loadData();
+                } catch (err) {
+                    showMessage('error', '回收失败：' + err.message);
+                }
+            };
+
+            const handleAckAlert = async (alertId) => {
+                try {
+                    await api.post(`/alerts/${alertId}/acknowledge`, { acknowledged_by: 'admin' });
+                    showMessage('success', '告警已确认');
+                    loadData();
+                } catch (err) {
+                    showMessage('error', '确认失败：' + err.message);
+                }
+            };
+
+            const getStatusTag = (status) => {
+                const colors = { idle: 'default', allocated: 'processing', activated: 'success', recycled: 'warning' };
+                return `<span class="tag tag-${colors[status] || 'default'}">${status}</span>`;
+            };
+
+            const renderDashboard = () => React.createElement('div', null,
+                React.createElement('div', { className: 'stats-grid' },
+                    React.createElement('div', { className: 'stat-card' },
+                        React.createElement('div', { className: 'stat-value' }, stats.totalRanges),
+                        React.createElement('div', { className: 'stat-label' }, '号段总数')
+                    ),
+                    React.createElement('div', { className: 'stat-card' },
+                        React.createElement('div', { className: 'stat-value' }, stats.totalMACs),
+                        React.createElement('div', { className: 'stat-label' }, 'MAC 总数')
+                    ),
+                    React.createElement('div', { className: 'stat-card' },
+                        React.createElement('div', { className: 'stat-value' }, stats.activatedMACs),
+                        React.createElement('div', { className: 'stat-label' }, '已激活')
+                    ),
+                    React.createElement('div', { className: 'stat-card' },
+                        React.createElement('div', { className: 'stat-value', style: { color: stats.pendingAlerts > 0 ? '#ff4d4f' : '#52c41a' } }, stats.pendingAlerts),
+                        React.createElement('div', { className: 'stat-label' }, '待处理告警')
+                    )
+                ),
+                React.createElement('div', { className: 'card' },
+                    React.createElement('div', { className: 'card-title' }, '最近号段'),
+                    React.createElement('table', { className: 'table' },
+                        React.createElement('thead', null,
+                            React.createElement('tr', null,
+                                React.createElement('th', null, 'ID'),
+                                React.createElement('th', null, 'MAC 范围'),
+                                React.createElement('th', null, '总数'),
+                                React.createElement('th', null, '已激活'),
+                                React.createElement('th', null, '状态'),
+                                React.createElement('th', null, 'PMS Key'),
+                                React.createElement('th', null, '操作')
+                            )
+                        ),
+                        React.createElement('tbody', null, ranges.map(r => React.createElement('tr', { key: r.id },
+                            React.createElement('td', null, r.id),
+                            React.createElement('td', null, `${r.start_mac} ~ ${r.end_mac}`),
+                            React.createElement('td', null, r.total_count),
+                            React.createElement('td', null, `${r.activated_count}/${r.total_count}`),
+                            React.createElement('td', null, React.createElement('div', { dangerouslySetInnerHTML: { __html: getStatusTag(r.status) } })),
+                            React.createElement('td', null, r.pms_key_configure_id || '-'),
+                            React.createElement('td', null,
+                                React.createElement('button', {
+                                    className: 'btn btn-primary',
+                                    disabled: r.status !== 'idle',
+                                    onClick: () => setModal({ visible: true, type: 'bind', data: r })
+                                }, '绑定'),
+                                ' ',
+                                React.createElement('button', {
+                                    className: 'btn btn-danger',
+                                    disabled: r.status === 'idle' || r.status === 'recycled',
+                                    onClick: () => setModal({ visible: true, type: 'recycle', data: r })
+                                }, '回收')
+                            )
+                        )))
+                    )
+                )
+            );
+
+            const renderImport = () => React.createElement('div', null,
+                React.createElement('div', { className: 'card' },
+                    React.createElement('div', { className: 'card-title' }, '导入 MAC 号段'),
+                    React.createElement('form', { onSubmit: handleImport },
+                        React.createElement('input', {
+                            className: 'input',
+                            placeholder: '起始 MAC (如：00:1A:2B:00:00:00)',
+                            onChange: e => setFormData({ ...formData, start_mac: e.target.value }),
+                            required: true,
+                            pattern: '([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})'
+                        }),
+                        React.createElement('input', {
+                            className: 'input',
+                            placeholder: '结束 MAC (如：00:1A:2B:00:00:FF)',
+                            onChange: e => setFormData({ ...formData, end_mac: e.target.value }),
+                            required: true,
+                            pattern: '([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})'
+                        }),
+                        React.createElement('input', {
+                            className: 'input',
+                            placeholder: 'PMS Key 配置 ID (可选)',
+                            onChange: e => setFormData({ ...formData, pms_key_configure_id: e.target.value })
+                        }),
+                        React.createElement('input', {
+                            className: 'input',
+                            placeholder: 'PMS 订单 ID (可选)',
+                            onChange: e => setFormData({ ...formData, pms_order_id: e.target.value })
+                        }),
+                        React.createElement('button', { type: 'submit', className: 'btn btn-primary' }, '开始导入')
+                    )
+                )
+            );
+
+            const renderAlerts = () => React.createElement('div', null,
+                React.createElement('div', { className: 'card' },
+                    React.createElement('div', { className: 'card-title' }, '待处理告警'),
+                    alerts.length === 0
+                        ? React.createElement('p', null, '暂无待处理告警')
+                        : React.createElement('table', { className: 'table' },
+                            React.createElement('thead', null,
+                                React.createElement('tr', null,
+                                    React.createElement('th', null, 'ID'),
+                                    React.createElement('th', null, '类型'),
+                                    React.createElement('th', null, '消息'),
+                                    React.createElement('th', null, '操作')
+                                )
+                            ),
+                            React.createElement('tbody', null, alerts.map(a => React.createElement('tr', { key: a.id },
+                                React.createElement('td', null, a.id),
+                                React.createElement('td', null, React.createElement('span', { className: 'tag tag-warning' }, a.alert_type)),
+                                React.createElement('td', null, a.message),
+                                React.createElement('td', null,
+                                    React.createElement('button', {
+                                        className: 'btn btn-primary',
+                                        onClick: () => handleAckAlert(a.id)
+                                    }, '确认')
+                                )
+                            )))
+                        )
+                )
+            );
+
+            const renderModal = () => {
+                if (!modal.visible) return null;
+                return React.createElement('div', { className: 'modal-overlay', onClick: () => setModal({ visible: false, type: '', data: null }) },
+                    React.createElement('div', { className: 'modal', onClick: e => e.stopPropagation() },
+                        React.createElement('div', { className: 'modal-title' },
+                            modal.type === 'bind' ? '绑定 PMS' : '回收号段'
+                        ),
+                        modal.type === 'bind'
+                            ? React.createElement('div', null,
+                                React.createElement('input', { className: 'input', placeholder: 'PMS Key 配置 ID', onChange: e => setFormData({ ...formData, pms_key_configure_id: e.target.value }) }),
+                                React.createElement('input', { className: 'input', placeholder: 'PMS 订单 ID', onChange: e => setFormData({ ...formData, pms_order_id: e.target.value }) }),
+                                React.createElement('input', { className: 'input', placeholder: '操作人', onChange: e => setFormData({ ...formData, allocated_by: e.target.value }) }),
+                                React.createElement('input', { className: 'input', placeholder: '超时天数 (默认 30)', type: 'number', onChange: e => setFormData({ ...formData, expiry_days: e.target.value }) })
+                            )
+                            : React.createElement('div', null,
+                                React.createElement('textarea', { className: 'input', rows: 3, placeholder: '回收原因', onChange: e => setFormData({ ...formData, recycle_reason: e.target.value }) }),
+                                React.createElement('input', { className: 'input', placeholder: '操作人', onChange: e => setFormData({ ...formData, operator: e.target.value }) })
+                            ),
+                        React.createElement('div', { className: 'modal-footer' },
+                            React.createElement('button', { className: 'btn', onClick: () => setModal({ visible: false, type: '', data: null }) }, '取消'),
+                            React.createElement('button', {
+                                className: 'btn btn-primary',
+                                onClick: modal.type === 'bind' ? handleBind : handleRecycle
+                            }, '确认')
+                        )
+                    )
+                );
+            };
+
+            return React.createElement('div', null,
+                React.createElement('div', { className: 'app-header' },
+                    React.createElement('h1', null, 'MAC 地址管理系统')
+                ),
+                React.createElement('div', { className: 'app-layout' },
+                    React.createElement('div', { className: 'app-sider' },
+                        React.createElement('div', {
+                            className: `menu-item ${page === 'dashboard' ? 'active' : ''}`,
+                            onClick: () => setPage('dashboard')
+                        }, '📊 仪表盘'),
+                        React.createElement('div', {
+                            className: `menu-item ${page === 'import' ? 'active' : ''}`,
+                            onClick: () => setPage('import')
+                        }, '📥 导入号段'),
+                        React.createElement('div', {
+                            className: `menu-item ${page === 'alerts' ? 'active' : ''}`,
+                            onClick: () => setPage('alerts')
+                        }, '⚠️ 告警中心')
+                    ),
+                    React.createElement('div', { className: 'app-content' },
+                        message && React.createElement('div', { className: `alert-message alert-${message.type}` }, message.content),
+                        page === 'dashboard' && renderDashboard(),
+                        page === 'import' && renderImport(),
+                        page === 'alerts' && renderAlerts()
+                    )
+                ),
+                renderModal()
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(React.createElement(App));
+    </script>
+</body>
+</html>
